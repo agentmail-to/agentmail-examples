@@ -1,8 +1,10 @@
 import os
 import json
 import time
+from email.utils import parseaddr
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from openai import OpenAI
 
 agentmail = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
@@ -69,12 +71,12 @@ def route_to_attorney(inbox_id: str, case: dict, original_msg, attorneys: dict):
         print(f"No attorney configured for case type: {case_type}")
         return
 
-    agentmail.messages.send(
+    agentmail.inboxes.messages.send(
         inbox_id=inbox_id,
         to=[attorney["email"]],
         subject=f"[New Lead] {case_type.title()}: {case.get('client_name', 'Unknown')}",
         text=(
-            f"New intake from: {original_msg.from_address}\n"
+            f"New intake from: {original_msg.from_}\n"
             f"Client: {case.get('client_name', 'Unknown')}\n"
             f"Phone: {case.get('phone', 'Unknown')}\n"
             f"Case type: {case_type}\n"
@@ -89,28 +91,30 @@ def route_to_attorney(inbox_id: str, case: dict, original_msg, attorneys: dict):
 
 
 def handle_messages(inbox_id: str, attorneys: dict):
-    messages = agentmail.messages.list(inbox_id=inbox_id, labels=["unread"])
-    for msg in messages.data:
+    unread = agentmail.inboxes.messages.list(inbox_id=inbox_id, labels=["unread"])
+    for item in unread.messages:
+        # list() leaves out the body
+        msg = agentmail.inboxes.messages.get(inbox_id=inbox_id, message_id=item.message_id)
         text = msg.text or ""
-        sender = msg.from_address
+        sender = parseaddr(msg.from_)[1]
 
         has_questionnaire_response = len(text.strip()) > 50
 
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             remove_labels=["unread"],
         )
 
         if not has_questionnaire_response:
-            agentmail.messages.reply(
+            agentmail.inboxes.messages.reply(
                 inbox_id=inbox_id,
-                message_id=msg.id,
+                message_id=msg.message_id,
                 text=QUESTIONNAIRE.format(firm_name=FIRM_NAME),
             )
-            agentmail.messages.update(
+            agentmail.inboxes.messages.update(
                 inbox_id=inbox_id,
-                message_id=msg.id,
+                message_id=msg.message_id,
                 add_labels=["questionnaire-sent"],
             )
             print(f"Sent questionnaire to {sender}")
@@ -120,35 +124,35 @@ def handle_messages(inbox_id: str, attorneys: dict):
             if case.get("qualified"):
                 labels.append("qualified")
                 route_to_attorney(inbox_id, case, msg, attorneys)
-                agentmail.messages.reply(
+                agentmail.inboxes.messages.reply(
                     inbox_id=inbox_id,
-                    message_id=msg.id,
+                    message_id=msg.message_id,
                     text=f"Thank you for providing that information. An attorney from our {case.get('case_type', '').replace('-', ' ')} team will contact you within 24 hours.\n\n{FIRM_NAME}",
                 )
                 labels.append("routed")
             else:
-                agentmail.messages.reply(
+                agentmail.inboxes.messages.reply(
                     inbox_id=inbox_id,
-                    message_id=msg.id,
+                    message_id=msg.message_id,
                     text=f"Thank you for reaching out. After reviewing your information, we may not be the best fit for your matter. We recommend consulting with a specialist in this area.\n\n{FIRM_NAME}",
                 )
-            agentmail.messages.update(
+            agentmail.inboxes.messages.update(
                 inbox_id=inbox_id,
-                message_id=msg.id,
+                message_id=msg.message_id,
                 add_labels=labels,
             )
             print(f"Processed intake from {sender}: {case.get('case_type')} (qualified: {case.get('qualified')})")
 
 
 def main():
-    inbox = agentmail.inboxes.create(display_name=f"{FIRM_NAME} Intake")
+    inbox = agentmail.inboxes.create(request=CreateInboxRequest(display_name=f"{FIRM_NAME} Intake"))
     print(f"Intake inbox created: {inbox.email}")
 
     attorneys = load_attorneys()
     print(f"Routing configured for {len(attorneys)} case types\n")
 
     while True:
-        handle_messages(inbox.id, attorneys)
+        handle_messages(inbox.inbox_id, attorneys)
         time.sleep(POLL_INTERVAL)
 
 

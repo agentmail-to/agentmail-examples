@@ -1,2 +1,2 @@
-agentmail>=0.1.0
+agentmail>=2.0.1
 openai>=1.0.0

@@ -1,8 +1,10 @@
 import os
 import json
 import time
+from email.utils import parseaddr
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from openai import OpenAI
 
 agentmail = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
@@ -77,21 +79,23 @@ def format_review(review: dict) -> str:
 
 
 def handle_messages(inbox_id: str, standard_terms: str):
-    messages = agentmail.messages.list(inbox_id=inbox_id, labels=["unread"])
-    for msg in messages.data:
-        sender = msg.from_address or ""
+    unread = agentmail.inboxes.messages.list(inbox_id=inbox_id, labels=["unread"])
+    for item in unread.messages:
+        # list() leaves out the body
+        msg = agentmail.inboxes.messages.get(inbox_id=inbox_id, message_id=item.message_id)
+        sender = parseaddr(msg.from_)[1]
         contract_text = msg.text or msg.html or ""
 
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             remove_labels=["unread"],
         )
 
         if len(contract_text.strip()) < 100:
-            agentmail.messages.reply(
+            agentmail.inboxes.messages.reply(
                 inbox_id=inbox_id,
-                message_id=msg.id,
+                message_id=msg.message_id,
                 text="Please forward the contract text in the email body. The message received was too short to review.",
             )
             continue
@@ -101,28 +105,28 @@ def handle_messages(inbox_id: str, standard_terms: str):
         formatted = format_review(review)
 
         risk = review.get("risk_level", "medium")
-        agentmail.messages.reply(
+        agentmail.inboxes.messages.reply(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             text=formatted,
         )
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             add_labels=["reviewed", f"risk-{risk}"],
         )
         print(f"  Risk: {risk}, Clauses flagged: {len(review.get('clauses', []))}")
 
 
 def main():
-    inbox = agentmail.inboxes.create(display_name="Contract Reviewer")
+    inbox = agentmail.inboxes.create(request=CreateInboxRequest(display_name="Contract Reviewer"))
     print(f"Contract review inbox: {inbox.email}")
     print(f"Forward contracts to this address for review.\n")
 
     standard_terms = load_standard_terms()
 
     while True:
-        handle_messages(inbox.id, standard_terms)
+        handle_messages(inbox.inbox_id, standard_terms)
         time.sleep(POLL_INTERVAL)
 
 

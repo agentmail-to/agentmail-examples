@@ -3,8 +3,10 @@ import csv
 import json
 import time
 from datetime import datetime, timezone
+from email.utils import parseaddr
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from openai import OpenAI
 
 agentmail = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
@@ -63,7 +65,7 @@ def send_pitches(inbox_id: str, podcasts: list[dict]) -> dict:
             show_topic=p["show_topic"],
         ))
 
-        msg = agentmail.messages.send(
+        msg = agentmail.inboxes.messages.send(
             inbox_id=inbox_id,
             to=[p["host_email"]],
             subject=pitch["subject"],
@@ -73,7 +75,7 @@ def send_pitches(inbox_id: str, podcasts: list[dict]) -> dict:
         tracker[p["host_email"]] = {
             "show_name": p["show_name"],
             "host_name": p["host_name"],
-            "message_id": msg.id,
+            "message_id": msg.message_id,
             "stage": "pitched",
         }
         print(f"Pitched: {p['show_name']} ({p['host_name']})")
@@ -81,18 +83,20 @@ def send_pitches(inbox_id: str, podcasts: list[dict]) -> dict:
 
 
 def handle_replies(inbox_id: str, tracker: dict):
-    messages = agentmail.messages.list(inbox_id=inbox_id, labels=["unread"])
-    for msg in messages.data:
-        sender = msg.from_address or ""
+    unread = agentmail.inboxes.messages.list(inbox_id=inbox_id, labels=["unread"])
+    for item in unread.messages:
+        # list() leaves out the body
+        msg = agentmail.inboxes.messages.get(inbox_id=inbox_id, message_id=item.message_id)
+        sender = parseaddr(msg.from_)[1]
         if sender not in tracker:
             continue
 
         result = llm_json(CLASSIFY_PROMPT.format(text=msg.text or ""))
         category = result.get("category", "other")
 
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             add_labels=[category],
             remove_labels=["unread"],
         )
@@ -102,16 +106,16 @@ def handle_replies(inbox_id: str, tracker: dict):
         print(f"Reply from {show}: {category}")
 
         if category in ("interested", "scheduling"):
-            agentmail.messages.reply(
+            agentmail.inboxes.messages.reply(
                 inbox_id=inbox_id,
-                message_id=msg.id,
+                message_id=msg.message_id,
                 text=(
                     f"Great to hear, {tracker[sender]['host_name']}! "
                     f"Here is my calendar link to find a time that works: {CALENDAR_LINK}\n\n"
                     f"Looking forward to it.\n{GUEST_NAME}"
                 ),
             )
-            agentmail.messages.update(inbox_id=inbox_id, message_id=msg.id, add_labels=["booked"])
+            agentmail.inboxes.messages.update(inbox_id=inbox_id, message_id=msg.message_id, add_labels=["booked"])
             print(f"  Sent calendar link for {show}")
 
 
@@ -123,16 +127,16 @@ def print_status(tracker: dict):
 
 
 def main():
-    inbox = agentmail.inboxes.create(display_name=f"{GUEST_NAME} Podcast Booking")
+    inbox = agentmail.inboxes.create(request=CreateInboxRequest(display_name=f"{GUEST_NAME} Podcast Booking"))
     print(f"Booking inbox: {inbox.email}\n")
 
     podcasts = load_podcasts()
-    tracker = send_pitches(inbox.id, podcasts)
+    tracker = send_pitches(inbox.inbox_id, podcasts)
 
     print(f"\nPitched {len(tracker)} shows. Monitoring replies...\n")
 
     while True:
-        handle_replies(inbox.id, tracker)
+        handle_replies(inbox.inbox_id, tracker)
         print_status(tracker)
         time.sleep(POLL_INTERVAL)
 

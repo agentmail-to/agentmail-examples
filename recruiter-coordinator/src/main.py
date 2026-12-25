@@ -3,8 +3,10 @@ import csv
 import time
 import json
 from datetime import datetime, timedelta, timezone
+from email.utils import parseaddr
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from openai import OpenAI
 
 from config import FOLLOW_UP_DELAY_HOURS, POLL_INTERVAL_SECONDS, MAX_FOLLOW_UPS
@@ -54,7 +56,7 @@ def send_outreach(inbox_id: str, candidates: list[dict]) -> dict:
     sent = {}
     for c in candidates:
         email_content = generate_outreach(c["name"], c["role"], c["company"])
-        msg = agentmail.messages.send(
+        msg = agentmail.inboxes.messages.send(
             inbox_id=inbox_id,
             to=[c["email"]],
             subject=email_content["subject"],
@@ -62,7 +64,7 @@ def send_outreach(inbox_id: str, candidates: list[dict]) -> dict:
             labels=["outreach"],
         )
         sent[c["email"]] = {
-            "message_id": msg.id,
+            "message_id": msg.message_id,
             "sent_at": datetime.now(timezone.utc).isoformat(),
             "follow_ups": 0,
             "name": c["name"],
@@ -74,16 +76,18 @@ def send_outreach(inbox_id: str, candidates: list[dict]) -> dict:
 
 
 def process_replies(inbox_id: str, tracker: dict):
-    messages = agentmail.messages.list(inbox_id=inbox_id, labels=["unread"])
-    for msg in messages.data:
-        sender = msg.from_address
+    unread = agentmail.inboxes.messages.list(inbox_id=inbox_id, labels=["unread"])
+    for item in unread.messages:
+        # list() leaves out the body
+        msg = agentmail.inboxes.messages.get(inbox_id=inbox_id, message_id=item.message_id)
+        sender = parseaddr(msg.from_)[1]
         if sender not in tracker:
             continue
 
         category = classify_reply(msg.text or "")
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             add_labels=[category, "replied"],
             remove_labels=["unread"],
         )
@@ -102,7 +106,7 @@ def send_follow_ups(inbox_id: str, tracker: dict):
         if now - sent_at < timedelta(hours=FOLLOW_UP_DELAY_HOURS):
             continue
 
-        agentmail.messages.send(
+        agentmail.inboxes.messages.send(
             inbox_id=inbox_id,
             to=[email],
             subject=f"Following up - {data['role']} at {data['company']}",
@@ -115,8 +119,8 @@ def send_follow_ups(inbox_id: str, tracker: dict):
 
 
 def main():
-    inbox = agentmail.inboxes.create(display_name="Recruiter Coordinator")
-    inbox_id = inbox.id
+    inbox = agentmail.inboxes.create(request=CreateInboxRequest(display_name="Recruiter Coordinator"))
+    inbox_id = inbox.inbox_id
     print(f"Created inbox: {inbox.email}")
 
     candidates = load_candidates()
