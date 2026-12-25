@@ -64,17 +64,18 @@ export OPENAI_API_KEY=your_key
 
 ```python
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 
 client = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
-inbox = client.inboxes.create(display_name="Recruiter Bot")
+inbox = client.inboxes.create(request=CreateInboxRequest(display_name="Recruiter Bot"))
 print(f"Agent email: {inbox.email}")
 ```
 
 ### Step 2: Send outreach
 
 ```python
-client.messages.send(
-    inbox_id=inbox.id,
+client.inboxes.messages.send(
+    inbox_id=inbox.inbox_id,
     to=["candidate@example.com"],
     subject="Senior Engineer opportunity at Acme",
     text="Hi Jane, I came across your profile...",
@@ -85,12 +86,14 @@ client.messages.send(
 ### Step 3: Poll for replies and classify
 
 ```python
-messages = client.messages.list(inbox_id=inbox.id, labels=["unread"])
-for msg in messages.data:
+unread = client.inboxes.messages.list(inbox_id=inbox.inbox_id, labels=["unread"])
+for item in unread.messages:
+    # list() leaves out the body
+    msg = client.inboxes.messages.get(inbox_id=inbox.inbox_id, message_id=item.message_id)
     category = classify_reply(msg.text)  # "interested", "not_interested", etc.
-    client.messages.update(
-        inbox_id=inbox.id,
-        message_id=msg.id,
+    client.inboxes.messages.update(
+        inbox_id=inbox.inbox_id,
+        message_id=msg.message_id,
         add_labels=[category, "replied"],
         remove_labels=["unread"],
     )

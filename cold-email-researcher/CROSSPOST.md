@@ -45,16 +45,17 @@ This tutorial builds a Python agent that does the research and writing for you, 
 
 ```python
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 
 client = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
-inbox = client.inboxes.create(display_name="Sales Outreach")
+inbox = client.inboxes.create(request=CreateInboxRequest(display_name="Sales Outreach"))
 
 # Research, generate, send
 research = research_prospect("acme.com")
 email = generate_email("Sarah", "Acme", research)
 
-client.messages.send(
-    inbox_id=inbox.id,
+client.inboxes.messages.send(
+    inbox_id=inbox.inbox_id,
     to=["sarah@acme.com"],
     subject=email["subject"],
     text=email["body"],

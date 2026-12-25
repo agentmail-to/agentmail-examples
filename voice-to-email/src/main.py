@@ -3,6 +3,7 @@ import json
 import tempfile
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from openai import OpenAI
 
 agentmail = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
@@ -78,7 +79,7 @@ def get_input(prompt: str) -> str:
 
 
 def main():
-    inbox = agentmail.inboxes.create(display_name="Voice Email Agent")
+    inbox = agentmail.inboxes.create(request=CreateInboxRequest(display_name="Voice Email Agent"))
     print(f"Created inbox: {inbox.email}\n")
 
     while True:
@@ -100,13 +101,13 @@ def main():
 
         confirm = input("Send this email? (y/n): ").strip().lower()
         if confirm == "y":
-            msg = agentmail.messages.send(
-                inbox_id=inbox.id,
+            msg = agentmail.inboxes.messages.send(
+                inbox_id=inbox.inbox_id,
                 to=[to_address.strip()],
                 subject=subject.strip(),
                 text=cleaned,
             )
-            print(f"Sent! Message ID: {msg.id}\n")
+            print(f"Sent! Message ID: {msg.message_id}\n")
         else:
             print("Cancelled.\n")
 

@@ -3,8 +3,10 @@ import csv
 import json
 import time
 from datetime import datetime, timedelta, timezone
+from email.utils import parseaddr
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from openai import OpenAI
 
 agentmail = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
@@ -90,7 +92,7 @@ def send_reminders(inbox_id: str, tracker: dict):
                 days_overdue=days,
                 company=COMPANY_NAME,
             ))
-            agentmail.messages.send(
+            agentmail.inboxes.messages.send(
                 inbox_id=inbox_id,
                 to=[email],
                 subject=f"Payment reminder: Invoice #{data['invoice_id']} - ${data['amount']}",
@@ -102,32 +104,34 @@ def send_reminders(inbox_id: str, tracker: dict):
 
 
 def handle_replies(inbox_id: str, tracker: dict):
-    messages = agentmail.messages.list(inbox_id=inbox_id, labels=["unread"])
-    for msg in messages.data:
-        sender = msg.from_address
+    unread = agentmail.inboxes.messages.list(inbox_id=inbox_id, labels=["unread"])
+    for item in unread.messages:
+        # list() leaves out the body
+        msg = agentmail.inboxes.messages.get(inbox_id=inbox_id, message_id=item.message_id)
+        sender = parseaddr(msg.from_)[1]
         if sender not in tracker:
             continue
 
         result = llm_json(CLASSIFY_PROMPT.format(text=msg.text or ""))
         category = result.get("category", "other")
 
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             add_labels=[category],
             remove_labels=["unread"],
         )
 
         if category == "paid":
             tracker[sender]["resolved"] = True
-            agentmail.messages.reply(
+            agentmail.inboxes.messages.reply(
                 inbox_id=inbox_id,
-                message_id=msg.id,
+                message_id=msg.message_id,
                 text=f"Thank you for your payment on Invoice #{tracker[sender]['invoice_id']}. We appreciate your prompt attention to this matter.\n\n{COMPANY_NAME} Accounts Receivable",
             )
             print(f"Marked {sender} as paid")
         elif category in ("dispute", "payment_plan"):
-            agentmail.messages.send(
+            agentmail.inboxes.messages.send(
                 inbox_id=inbox_id,
                 to=[ESCALATION_EMAIL],
                 subject=f"[Collections Escalation] {category}: Invoice #{tracker[sender]['invoice_id']}",
@@ -144,7 +148,7 @@ def print_report(tracker: dict):
 
 
 def main():
-    inbox = agentmail.inboxes.create(display_name=f"{COMPANY_NAME} Collections")
+    inbox = agentmail.inboxes.create(request=CreateInboxRequest(display_name=f"{COMPANY_NAME} Collections"))
     print(f"Created collections inbox: {inbox.email}")
 
     invoices = load_invoices()
@@ -162,8 +166,8 @@ def main():
     print(f"Tracking {len(tracker)} invoices. Monitoring...\n")
 
     while True:
-        send_reminders(inbox.id, tracker)
-        handle_replies(inbox.id, tracker)
+        send_reminders(inbox.inbox_id, tracker)
+        handle_replies(inbox.inbox_id, tracker)
         print_report(tracker)
         time.sleep(POLL_INTERVAL)
 

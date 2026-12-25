@@ -1,4 +1,4 @@
-agentmail>=0.1.0
+agentmail>=2.0.1
 openai>=1.0.0
 sounddevice>=0.4.6
 numpy>=1.24.0

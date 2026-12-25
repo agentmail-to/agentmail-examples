@@ -16,6 +16,7 @@ import ngrok
 from flask import Flask, request, Response
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from agentmail_toolkit.openai import AgentMailToolkit
 from agents import WebSearchTool, Agent, Runner
 from utils import extract_github_info, is_question, extract_sender_name, detect_duplicate_issue, group_duplicate_response
@@ -57,8 +58,10 @@ def setup_infrastructure():
     inbox_client_id = f"inbox-for-{inbox_username}"
     try:
         client.inboxes.create(
-            username=inbox_username,
-            client_id=inbox_client_id
+            request=CreateInboxRequest(
+                username=inbox_username,
+                client_id=inbox_client_id,
+            )
         )
         print(f"Inbox {inbox} ready")
     except Exception as e:

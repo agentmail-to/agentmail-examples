@@ -2,8 +2,10 @@ import os
 import json
 import time
 from datetime import datetime, timezone
+from email.utils import parseaddr
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from openai import OpenAI
 
 agentmail = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
@@ -51,23 +53,25 @@ def parse_receipt(sender: str, subject: str, body: str) -> dict:
 
 
 def process_receipts(inbox_id: str):
-    messages = agentmail.messages.list(inbox_id=inbox_id, labels=["unread"])
-    for msg in messages.data:
-        sender = msg.from_address or ""
+    unread = agentmail.inboxes.messages.list(inbox_id=inbox_id, labels=["unread"])
+    for item in unread.messages:
+        # list() leaves out the body
+        msg = agentmail.inboxes.messages.get(inbox_id=inbox_id, message_id=item.message_id)
+        sender = parseaddr(msg.from_)[1]
         subject = msg.subject or ""
         body = msg.text or msg.html or ""
 
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             remove_labels=["unread"],
         )
 
         receipt = parse_receipt(sender, subject, body)
         if "error" in receipt:
-            agentmail.messages.reply(
+            agentmail.inboxes.messages.reply(
                 inbox_id=inbox_id,
-                message_id=msg.id,
+                message_id=msg.message_id,
                 text="I could not parse a receipt from this email. Please forward the original receipt email.",
             )
             continue
@@ -75,15 +79,15 @@ def process_receipts(inbox_id: str):
         expenses.append(receipt)
         category = receipt.get("category", "other")
 
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             add_labels=["parsed", category],
         )
 
-        agentmail.messages.reply(
+        agentmail.inboxes.messages.reply(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             text=(
                 f"Receipt parsed:\n"
                 f"Vendor: {receipt['vendor']}\n"
@@ -119,7 +123,7 @@ def send_report(inbox_id: str):
     lines.append(f"TOTAL: ${grand_total:.2f}")
     lines.append(f"Receipts: {len(expenses)}")
 
-    agentmail.messages.send(
+    agentmail.inboxes.messages.send(
         inbox_id=inbox_id,
         to=[REPORT_RECIPIENT],
         subject=f"Weekly Expense Report - ${grand_total:.2f}",
@@ -136,15 +140,15 @@ def should_send_report() -> bool:
 
 
 def main():
-    inbox = agentmail.inboxes.create(display_name="Expense Tracker")
+    inbox = agentmail.inboxes.create(request=CreateInboxRequest(display_name="Expense Tracker"))
     print(f"Expense inbox: {inbox.email}")
     print(f"Forward receipts to this address.")
     print(f"Reports sent every {REPORT_DAY} to {REPORT_RECIPIENT}\n")
 
     while True:
-        process_receipts(inbox.id)
+        process_receipts(inbox.inbox_id)
         if should_send_report():
-            send_report(inbox.id)
+            send_report(inbox.inbox_id)
         time.sleep(POLL_INTERVAL)
 
 

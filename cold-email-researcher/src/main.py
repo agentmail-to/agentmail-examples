@@ -3,8 +3,10 @@ import csv
 import time
 import json
 from datetime import datetime, timezone
+from email.utils import parseaddr
 
 from agentmail import AgentMail
+from agentmail.inboxes import CreateInboxRequest
 from openai import OpenAI
 
 agentmail = AgentMail(api_key=os.environ["AGENTMAIL_API_KEY"])
@@ -74,7 +76,7 @@ def send_campaign(inbox_id: str, prospects: list[dict]) -> dict:
         research = research_prospect(p["domain"])
 
         email = generate_email(p["name"], p["company"], research)
-        msg = agentmail.messages.send(
+        msg = agentmail.inboxes.messages.send(
             inbox_id=inbox_id,
             to=[p["email"]],
             subject=email["subject"],
@@ -82,7 +84,7 @@ def send_campaign(inbox_id: str, prospects: list[dict]) -> dict:
             labels=["cold-outreach", "pending"],
         )
         tracker[p["email"]] = {
-            "message_id": msg.id,
+            "message_id": msg.message_id,
             "name": p["name"],
             "sent_at": datetime.now(timezone.utc).isoformat(),
         }
@@ -91,43 +93,45 @@ def send_campaign(inbox_id: str, prospects: list[dict]) -> dict:
 
 
 def handle_replies(inbox_id: str, tracker: dict):
-    messages = agentmail.messages.list(inbox_id=inbox_id, labels=["unread"])
-    for msg in messages.data:
-        sender = msg.from_address
+    unread = agentmail.inboxes.messages.list(inbox_id=inbox_id, labels=["unread"])
+    for item in unread.messages:
+        # list() leaves out the body
+        msg = agentmail.inboxes.messages.get(inbox_id=inbox_id, message_id=item.message_id)
+        sender = parseaddr(msg.from_)[1]
         if sender not in tracker:
             continue
 
         result = llm_json(CLASSIFY_PROMPT.format(text=msg.text or ""))
         category = result.get("category", "question")
 
-        agentmail.messages.update(
+        agentmail.inboxes.messages.update(
             inbox_id=inbox_id,
-            message_id=msg.id,
+            message_id=msg.message_id,
             add_labels=[category],
             remove_labels=["unread", "pending"],
         )
         print(f"Reply from {sender}: {category}")
 
         if category == "interested":
-            agentmail.messages.reply(
+            agentmail.inboxes.messages.reply(
                 inbox_id=inbox_id,
-                message_id=msg.id,
+                message_id=msg.message_id,
                 text=f"Great to hear! Here's my calendar link to book a time: {CALENDAR_LINK}\n\nLooking forward to it.\n{SENDER_NAME}",
             )
             print(f"Sent calendar link to {sender}")
 
 
 def main():
-    inbox = agentmail.inboxes.create(display_name="Sales Outreach")
+    inbox = agentmail.inboxes.create(request=CreateInboxRequest(display_name="Sales Outreach"))
     print(f"Created inbox: {inbox.email}")
 
     prospects = load_prospects()
-    tracker = send_campaign(inbox.id, prospects)
+    tracker = send_campaign(inbox.inbox_id, prospects)
 
     print(f"\nCampaign sent to {len(tracker)} prospects. Monitoring replies...")
 
     while True:
-        handle_replies(inbox.id, tracker)
+        handle_replies(inbox.inbox_id, tracker)
         time.sleep(POLL_INTERVAL)
 
 
